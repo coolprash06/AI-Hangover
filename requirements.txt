@@ -1,0 +1,8 @@
+mcp
+qdrant-client
+sentence-transformers
+networkx
+groq
+google-genai
+python-dotenv
+regex<2026.12  # newer builds blocked by Windows Smart App Control
