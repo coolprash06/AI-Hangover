@@ -47,3 +47,8 @@
 - The first test run missed the deadline conflict because the LLM extracted "deadline_moved_to" instead of "has_deadline". Fixed by adding a rule to the extraction prompt: always describe the current state with the plain relation. On rerun, the duplicate was removed and Jan 9 replaced Jan 5.
 - Known gap: improve removes the old graph fact, but the old memory text ("deadline is Jan 5") stays in the vector DB. recall still shows its date, so the agent can tell which is newer.
 - Fix (graph_store): every Claude Code session runs its own server process sharing `graph.json`, so each public graph operation now first reloads the file if its modified time changed since we last loaded or saved it. This stops stale reads and stops one process overwriting another's changes.
+
+## Step 8: Graph visualisation (`visualize.py`)
+- `python visualize.py` reads every fact through `GraphStore.all_facts()` and writes `data/graph.html`, an interactive picture of the knowledge graph.
+- Nodes are entities (original labels), arrows are facts labelled with the relation; hovering an arrow shows the memory_id it came from and the date it was added. Blue nodes are the subject of at least one fact, orange nodes only ever appear as objects (tools, dates, etc.).
+- Decision: the page loads the vis-network JavaScript library from a CDN, so no new Python package was needed. It uses a physics layout so nodes spread out and can be dragged. The file lives in `data/`, so it is never committed.
