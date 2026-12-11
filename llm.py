@@ -15,16 +15,27 @@ EXTRACTION_PROMPT = """You extract facts from text as (subject, relation, object
 Rules:
 - Only include facts that are explicitly stated in the text. Do not guess or add outside knowledge.
 - Relations must be short snake_case verbs or phrases, e.g. uses, has_deadline, built_with.
+- Describe the current state with the plain relation, even if the text says something changed:
+  "the deadline moved to Jan 9" -> (project, has_deadline, Jan 9), not deadline_moved_to.
 - Reply with JSON only, in this shape:
   {"facts": [{"subject": "...", "relation": "...", "object": "..."}]}
 - If there are no facts, reply with {"facts": []}."""
+
+# Instructions for improve(): decide if facts with the same subject + relation contradict each other.
+CONFLICT_PROMPT = """You check a knowledge graph for contradictions.
+You get facts that share the same subject and relation but have different objects.
+Decide whether they CONFLICT: they cannot all be true at the same time, so one must have replaced the other
+(e.g. "project has_deadline Dec 20" vs "project has_deadline Dec 22").
+They do NOT conflict if they can all be true together
+(e.g. "project built_with Svelte" and "project built_with Go").
+Reply with JSON only, in this shape: {"conflict": true or false, "reason": "short reason"}"""
 
 # Wait times (seconds) between Groq retries when no retry-after header is given.
 RETRY_WAITS = [2, 4]
 
 
-def _call_groq(text: str) -> str:
-    """Ask Groq to extract facts. Retries up to 2 times on a 429 rate limit."""
+def _call_groq(text: str, system_prompt: str = EXTRACTION_PROMPT) -> str:
+    """Ask Groq (JSON mode) with the given system prompt. Retries up to 2 times on a 429 rate limit."""
     # max_retries=0 turns off the SDK's own retries so we control them ourselves.
     client = groq.Groq(api_key=config.GROQ_API_KEY, max_retries=0)
     for attempt in range(len(RETRY_WAITS) + 1):
@@ -32,7 +43,7 @@ def _call_groq(text: str) -> str:
             response = client.chat.completions.create(
                 model=config.GROQ_MODEL,
                 messages=[
-                    {"role": "system", "content": EXTRACTION_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": text},
                 ],
                 response_format={"type": "json_object"},  # JSON mode: reply is always valid JSON
@@ -49,8 +60,8 @@ def _call_groq(text: str) -> str:
             time.sleep(wait)
 
 
-def _call_gemini(text: str) -> str:
-    """Ask Gemini to extract facts (the fallback provider), with JSON output."""
+def _call_gemini(text: str, system_prompt: str = EXTRACTION_PROMPT) -> str:
+    """Ask Gemini (the fallback provider) with the given system prompt, with JSON output."""
     if not config.GEMINI_API_KEY or not config.GEMINI_MODEL:
         raise RuntimeError(
             "Groq failed and the Gemini fallback isn't configured: "
@@ -61,7 +72,7 @@ def _call_gemini(text: str) -> str:
         model=config.GEMINI_MODEL,
         contents=text,
         config=types.GenerateContentConfig(
-            system_instruction=EXTRACTION_PROMPT,
+            system_instruction=system_prompt,
             response_mime_type="application/json",  # Gemini's JSON mode
             temperature=0,
         ),
@@ -69,14 +80,14 @@ def _call_gemini(text: str) -> str:
     return response.text
 
 
-def _ask_llm(text: str) -> str:
+def _ask_llm(text: str, system_prompt: str = EXTRACTION_PROMPT) -> str:
     """Try Groq first; if it fails for any reason, fall back to Gemini."""
     try:
-        reply = _call_groq(text)
+        reply = _call_groq(text, system_prompt)
         print("[llm] answered by Groq", file=sys.stderr)
     except Exception as error:
         print(f"[llm] Groq failed ({type(error).__name__}), falling back to Gemini", file=sys.stderr)
-        reply = _call_gemini(text)
+        reply = _call_gemini(text, system_prompt)
         print("[llm] answered by Gemini", file=sys.stderr)
     return reply
 
@@ -94,6 +105,14 @@ def extract_facts(text: str) -> list[dict]:
         if all(fact.values()):
             facts.append(fact)
     return facts
+
+
+def facts_conflict(subject: str, relation: str, objects: list[str]) -> bool:
+    """Ask the LLM whether "subject relation object" facts with different objects contradict each other."""
+    lines = "\n".join(f"- {subject} {relation} {obj}" for obj in objects)
+    data = json.loads(_ask_llm(f"Facts:\n{lines}", CONFLICT_PROMPT))
+    print(f"[llm] conflict check: {data}", file=sys.stderr)
+    return data.get("conflict") is True
 
 
 if __name__ == "__main__":

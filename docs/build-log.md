@@ -12,3 +12,37 @@
 - JSON mode is on for both providers, so the reply always parses. Values are trimmed, and any triple with a missing field is dropped.
 - Groq answers first. On a 429 it waits (using the retry-after header, or else 2s then 4s) and retries up to 2 times, then falls back to Gemini. If Gemini isn't set up, it raises a clear error.
 - Decision: the Groq SDK's built-in retries are turned off so our own retry rules are the only ones that run. Which provider answered is printed to stderr for the demo.
+
+## Step 2: Vector store (`vector_store.py`)
+- Added the vector DB layer: each memory's text is turned into a 384-number embedding with `all-MiniLM-L6-v2` (run locally) and stored in Qdrant with its text, a UTC `created_at` time and any extra metadata such as the project.
+- Functions: `add_memory`, `search` (closest meaning first, with a similarity score), `get_all` (pages through every memory, optionally with vectors for `improve`) and `delete_memories`.
+- Qdrant Cloud is used when `QDRANT_URL` is set, otherwise a local folder in `data/qdrant`. The `ai_hangover` collection is created only if missing; no other collection is touched.
+- Decision: the installed qdrant-client (1.20) searches with `query_points` (the old `search` call is gone). Test: "What database does Ahead use?" ranked the Postgres memory first (0.863), then the test points were deleted.
+
+## Step 3: Knowledge graph (`graph_store.py`)
+- Added a `GraphStore` class on a NetworkX MultiDiGraph: entities are nodes, facts are directed edges (several facts may link the same two entities). It is saved to `data/graph.json` after every change and loaded at startup; tests pass a temp file instead.
+- Basic entity resolution: node keys are lowercased and trimmed, so "Ahead" and "ahead" are one node; the original spelling is kept as a label.
+- Each edge stores its relation, the `memory_id` it came from and `created_at`, so forgetting a memory removes exactly its facts, and nodes left with no edges are dropped.
+- Decision: `find_entities` matches whole words only, so a short entity like "go" doesn't match inside "good". All graph code stays in this one file for the later Neo4j switch.
+
+## Step 4: Memory lifecycle (`memory.py`)
+- `remember` stores the text in the vector DB (tagged with the project), asks the LLM for facts and adds them to the graph under the same memory id. If the LLM is down, the text is still stored, with no facts.
+- Guardrail: text that looks like a secret is refused before it reaches the LLM or the cloud DB. That covers known key prefixes (sk-, gsk_, ghp_, AKIA...), long random letter+digit strings, and words like password/api_key followed by a value.
+- `recall` combines vector search (score >= 0.3) with a one-hop graph lookup on entities from the query and from the found memories. It returns a compact "Memories:" + "Related facts:" text, capped at 1500 characters to save the agent's tokens.
+- `forget` deletes a memory from both stores and checks the id is a valid UUID first. Test on a fake "Zephyr" project: recall found all 3 memories and 5 facts, the guardrail blocked a fake Groq key, and cleanup removed everything.
+
+## Step 5: MCP server (`server.py`)
+- Added the MCP server with `remember`, `recall` and `forget` tools over stdio. Their docstrings tell the agent WHEN to use each one: recall at session start and before decisions, remember after decisions, preferences, fixes and project facts.
+- Decision: mcp 2.x renamed `FastMCP` to `MCPServer` (`mcp.server.mcpserver`), so that is what we import.
+- stdout must carry only MCP messages, so anything printed while importing (e.g. the embedding model's loading bar) is redirected to stderr. The server also moves into its own folder at startup, because the agent may launch it from anywhere and `.env`/`data/` are relative paths.
+- Checked by importing the server (without running it): nothing went to stdout and all tools were registered. Added `docs/agent-instructions.md`, a snippet to paste into any project's CLAUDE.md.
+
+## Step 6: Forget tool
+- The `forget` tool takes a memory id (the value in [brackets] in recall output) and deletes it from both the vector DB and the graph. An id that isn't a valid UUID gets a clear message instead of a database error.
+
+## Step 7: Improve (`memory.improve` + `llm.facts_conflict`)
+- Duplicates: every pair of memories is compared by cosine similarity of their embeddings. Pairs at 0.95 or above count as the same memory, so the newest is kept and the others are forgotten.
+- Contradictions: graph facts with the same subject and relation but different objects (e.g. two deadlines) are sent to the LLM in JSON mode, which decides whether they truly conflict ("built_with Svelte" and "built_with Go" don't). If they do, the newest fact is kept and the older ones are removed.
+- Decision: `improve` takes an optional project, so it can be limited to one project's memories; the test uses this so it never touches real memories. `improve` is also an MCP tool now.
+- The first test run missed the deadline conflict because the LLM extracted "deadline_moved_to" instead of "has_deadline". Fixed by adding a rule to the extraction prompt: always describe the current state with the plain relation. On rerun, the duplicate was removed and Jan 9 replaced Jan 5.
+- Known gap: improve removes the old graph fact, but the old memory text ("deadline is Jan 5") stays in the vector DB. recall still shows its date, so the agent can tell which is newer.
