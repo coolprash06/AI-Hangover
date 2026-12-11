@@ -25,17 +25,30 @@ class GraphStore:
     def __init__(self, path: Path | str | None = None):
         """Load the graph from a JSON file (tests pass a temp file), or start empty if it doesn't exist."""
         self.path = Path(path) if path else DEFAULT_PATH
-        if self.path.exists():
+        # MultiDiGraph: edges have a direction, and two nodes can have several edges (several facts).
+        self.graph = nx.MultiDiGraph()
+        self._mtime = None  # file's modified time when we last loaded or saved it (None = never)
+        self._refresh()
+
+    def _file_mtime(self):
+        """The JSON file's modified time in nanoseconds, or None if the file doesn't exist yet."""
+        return self.path.stat().st_mtime_ns if self.path.exists() else None
+
+    def _refresh(self) -> None:
+        """Reload the graph from the file if another process changed it since we last loaded or saved.
+        Each Claude Code session runs its own server process, all sharing this one file, so without
+        this a process could read stale facts or overwrite another process's changes."""
+        mtime = self._file_mtime()
+        if mtime is not None and mtime != self._mtime:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.graph = nx.node_link_graph(data, directed=True, multigraph=True, edges="links")
-        else:
-            # MultiDiGraph: edges have a direction, and two nodes can have several edges (several facts).
-            self.graph = nx.MultiDiGraph()
+            self._mtime = mtime
 
     def _save(self) -> None:
         """Write the whole graph to the JSON file. Called after every change."""
         data = nx.node_link_data(self.graph, edges="links")
         self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self._mtime = self._file_mtime()  # remember our own write, so we don't needlessly reload it
 
     def _edge_to_fact(self, subject_key, object_key, edge_key, attrs) -> dict:
         """Turn one edge into a readable fact dict, using the original labels."""
@@ -50,6 +63,7 @@ class GraphStore:
 
     def add_facts(self, facts: list[dict], memory_id: str) -> None:
         """Add (subject, relation, object) facts that came from one memory."""
+        self._refresh()  # pick up changes made by other server processes
         now = datetime.now(timezone.utc).isoformat()
         for fact in facts:
             subject, obj = _key(fact["subject"]), _key(fact["object"])
@@ -62,6 +76,7 @@ class GraphStore:
 
     def facts_about(self, entity: str) -> list[dict]:
         """All facts where the entity is the subject (out edges) or the object (in edges)."""
+        self._refresh()  # pick up changes made by other server processes
         key = _key(entity)
         if key not in self.graph:
             return []
@@ -72,12 +87,14 @@ class GraphStore:
     def find_entities(self, text: str) -> list[str]:
         """Known entities whose name appears in the text (case-insensitive, whole words only,
         so the entity "go" does not match inside "good")."""
+        self._refresh()  # pick up changes made by other server processes
         text = text.lower()
         return [key for key in self.graph.nodes if re.search(r"\b" + re.escape(key) + r"\b", text)]
 
     def remove_memory(self, memory_id: str) -> int:
         """Remove every edge that came from this memory, then drop nodes left with no edges.
         Returns how many edges were removed."""
+        self._refresh()  # pick up changes made by other server processes
         to_remove = [
             (u, v, k) for u, v, k, attrs in self.graph.edges(keys=True, data=True)
             if attrs["memory_id"] == memory_id
@@ -87,6 +104,7 @@ class GraphStore:
 
     def remove_facts(self, facts: list[dict]) -> None:
         """Remove specific facts (as returned by facts_about / all_facts), e.g. outdated ones found by improve()."""
+        self._refresh()  # pick up changes made by other server processes
         self._remove_edges([(_key(f["subject"]), _key(f["object"]), f["edge_key"]) for f in facts])
 
     def _remove_edges(self, edges: list[tuple]) -> None:
@@ -100,6 +118,7 @@ class GraphStore:
 
     def all_facts(self) -> list[dict]:
         """Every fact in the graph."""
+        self._refresh()  # pick up changes made by other server processes
         return [self._edge_to_fact(u, v, k, attrs) for u, v, k, attrs in self.graph.edges(keys=True, data=True)]
 
 

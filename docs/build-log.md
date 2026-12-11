@@ -46,3 +46,4 @@
 - Decision: `improve` takes an optional project, so it can be limited to one project's memories; the test uses this so it never touches real memories. `improve` is also an MCP tool now.
 - The first test run missed the deadline conflict because the LLM extracted "deadline_moved_to" instead of "has_deadline". Fixed by adding a rule to the extraction prompt: always describe the current state with the plain relation. On rerun, the duplicate was removed and Jan 9 replaced Jan 5.
 - Known gap: improve removes the old graph fact, but the old memory text ("deadline is Jan 5") stays in the vector DB. recall still shows its date, so the agent can tell which is newer.
+- Fix (graph_store): every Claude Code session runs its own server process sharing `graph.json`, so each public graph operation now first reloads the file if its modified time changed since we last loaded or saved it. This stops stale reads and stops one process overwriting another's changes.
