@@ -52,3 +52,8 @@
 - `python visualize.py` reads every fact through `GraphStore.all_facts()` and writes `data/graph.html`, an interactive picture of the knowledge graph.
 - Nodes are entities (original labels), arrows are facts labelled with the relation; hovering an arrow shows the memory_id it came from and the date it was added. Blue nodes are the subject of at least one fact, orange nodes only ever appear as objects (tools, dates, etc.).
 - Decision: the page loads the vis-network JavaScript library from a CDN, so no new Python package was needed. It uses a physics layout so nodes spread out and can be dragged. The file lives in `data/`, so it is never committed.
+
+## Step 9: PowerPoint version of the class presentation
+- Built `docs/presentation/AI-Hangover.pptx` (10 slides, 16:9) from the Claude Slides deck: same text, same four screenshots, each slide's `<aside>` as speaker notes, same colour palette, fade transitions.
+- The saved `AI-Hangover - Claude.html` only holds the claude.ai page around the deck (the iframe's files weren't saved), so the slides, notes and images were read from the Slides artifact itself.
+- Decision: python-pptx installed into `.venv` for this one-off build (not added to `requirements.txt`). Fonts swapped to Windows-native Segoe UI and Consolas, because Inter, Space Grotesk and JetBrains Mono aren't installed here.
