@@ -57,3 +57,7 @@
 - Built `docs/presentation/AI-Hangover.pptx` (10 slides, 16:9) from the Claude Slides deck: same text, same four screenshots, each slide's `<aside>` as speaker notes, same colour palette, fade transitions.
 - The saved `AI-Hangover - Claude.html` only holds the claude.ai page around the deck (the iframe's files weren't saved), so the slides, notes and images were read from the Slides artifact itself.
 - Decision: python-pptx installed into `.venv` for this one-off build (not added to `requirements.txt`). Fonts swapped to Windows-native Segoe UI and Consolas, because Inter, Space Grotesk and JetBrains Mono aren't installed here.
+
+## Step 10: README
+- Added `README.md` for the public repo: what the project does, an example, setup, connecting Claude Code/Cursor/Codex, privacy and known limitations.
+- Decision: the privacy section says plainly that remembered text goes to the LLM provider even when Qdrant runs locally, because "local mode" only covers the vector DB.
